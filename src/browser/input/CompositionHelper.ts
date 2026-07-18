@@ -6,6 +6,8 @@
 import { IRenderService } from '../services/Services';
 import { IBufferService, ICoreService, IOptionsService } from '../../common/services/Services';
 import { C0 } from '../../common/data/EscapeSequences';
+import { AndroidInputTransaction } from './AndroidInputTransaction';
+import * as Browser from '../../common/Platform';
 
 interface IPosition {
   start: number;
@@ -18,12 +20,19 @@ interface IPosition {
  * to the handler.
  */
 export class CompositionHelper {
+  private readonly _androidInput: AndroidInputTransaction | undefined;
+
   /**
    * Whether input composition is currently happening, eg. via a mobile keyboard, speech input or
    * IME. This variable determines whether the compositionText should be displayed on the UI.
    */
   private _isComposing: boolean;
   public get isComposing(): boolean { return this._isComposing; }
+  public get shouldSyncTextArea(): boolean { return !this._isAndroidInputMode; }
+
+  private get _isAndroidInputMode(): boolean {
+    return !!this._androidInput && !this._optionsService.rawOptions.screenReaderMode;
+  }
 
   /**
    * The position within the input textarea's value of the current composition.
@@ -65,12 +74,42 @@ export class CompositionHelper {
     this._compositionPosition = { start: 0, end: 0 };
     this._compositionSuffix = '';
     this._dataAlreadySent = '';
+    this._androidInput = Browser.isAndroid
+      ? new AndroidInputTransaction(this._textarea, data => this._coreService.triggerDataEvent(data, true))
+      : undefined;
+  }
+
+  public focus(): void {
+    if (!this._syncAndroidInputMode()) {
+      return;
+    }
+    this._androidInput!.activate();
+  }
+
+  public blur(): void {
+    this._androidInput?.deactivate();
+  }
+
+  public reset(): void {
+    this._androidInput?.reset();
+  }
+
+  public dispose(): void {
+    this._androidInput?.dispose();
+  }
+
+  public handleInput(ev: InputEvent): boolean {
+    return this._isAndroidInputMode ? this._androidInput!.handleInput(ev) : false;
   }
 
   /**
    * Handles the compositionstart event, activating the composition view.
    */
   public compositionstart(): void {
+    if (this._syncAndroidInputMode()) {
+      this._compositionView.classList.remove('active');
+      return;
+    }
     this._isComposing = true;
     // It's important to use the selection here instead of textarea length to avoid conflicts with
     // screen reader mode
@@ -89,6 +128,9 @@ export class CompositionHelper {
    * @param ev The event.
    */
   public compositionupdate(ev: Pick<CompositionEvent, 'data'>): void {
+    if (this._syncAndroidInputMode()) {
+      return;
+    }
     // Mark text as LTR, direction=rtl is used in CSS so the end of the text is followed for long
     // compositions
     this._compositionView.textContent = `\u200E${ev.data}\u200E`;
@@ -104,6 +146,9 @@ export class CompositionHelper {
    * the handler.
    */
   public compositionend(): void {
+    if (this._syncAndroidInputMode()) {
+      return;
+    }
     this._finalizeComposition(true);
   }
 
@@ -113,6 +158,9 @@ export class CompositionHelper {
    * @returns Whether the Terminal should continue processing the keydown event.
    */
   public keydown(ev: KeyboardEvent): boolean {
+    if (this._syncAndroidInputMode()) {
+      return this._androidInput!.keydown(ev);
+    }
     if (this._isComposing || this._isSendingComposition) {
       if (ev.keyCode === 20 || ev.keyCode === 229) {
         // 20 is CapsLock, 229 is Enter
@@ -243,6 +291,9 @@ export class CompositionHelper {
    *   necessary as the IME events across browsers are not consistently triggered.
    */
   public updateCompositionElements(dontRecurse?: boolean): void {
+    if (this._syncAndroidInputMode()) {
+      return;
+    }
     if (!this._isComposing) {
       return;
     }
@@ -280,5 +331,18 @@ export class CompositionHelper {
     if (!dontRecurse) {
       setTimeout(() => this.updateCompositionElements(true), 0);
     }
+  }
+
+  private _syncAndroidInputMode(): boolean {
+    if (!this._androidInput) {
+      return false;
+    }
+    const enabled = this._isAndroidInputMode;
+    this._textarea.classList.toggle('xterm-android-ime-textarea', enabled);
+    this._compositionView.classList.toggle('xterm-android-ime-composition', enabled);
+    if (enabled) {
+      this._compositionView.classList.remove('active');
+    }
+    return enabled;
   }
 }
