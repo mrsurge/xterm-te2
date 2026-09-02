@@ -991,6 +991,9 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
       return false;
     }
 
+    if (!this._compositionHelper!.shouldProcessKeypress) {
+      return false;
+    }
     if (ev.charCode) {
       key = ev.charCode;
     } else if (ev.which === null || ev.which === undefined) {
