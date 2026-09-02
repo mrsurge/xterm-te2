@@ -916,6 +916,7 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
     // most scenarios.
     if (result.key === C0.ETX || result.key === C0.CR) {
       this.textarea!.value = '';
+      this._compositionHelper!.reset();
     }
 
     const wasModifierOnly = this._keyboardService.useWin32InputMode && wasModifierKeyOnlyEvent(event);
