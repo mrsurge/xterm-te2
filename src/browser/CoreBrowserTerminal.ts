@@ -25,7 +25,7 @@ import { IDecoration, IDecorationOptions, IDisposable, ILinkProvider, IMarker, I
 import { copyHandler, handlePasteEvent, moveTextAreaUnderMouseCursor, paste, rightClickHandler } from './Clipboard';
 import * as Strings from './LocalizableStrings';
 import { OscLinkProvider } from './OscLinkProvider';
-import { CharacterJoinerHandler, CustomKeyEventHandler, CustomTouchEventHandler, CustomWheelEventHandler, IBrowser, IBufferRange, ICompositionHelper, ILinkifier2, ITerminal } from './Types';
+import { CharacterJoinerHandler, CustomInputEventHandler, CustomKeyEventHandler, CustomTouchEventHandler, CustomWheelEventHandler, IBrowser, IBufferRange, ICompositionHelper, ILinkifier2, ITerminal } from './Types';
 import { Viewport } from './Viewport';
 import { BufferDecorationRenderer } from './decorations/BufferDecorationRenderer';
 import { OverviewRulerRenderer } from './decorations/OverviewRulerRenderer';
@@ -79,6 +79,7 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
   public browser: IBrowser = Browser as any;
 
   private _customKeyEventHandler: CustomKeyEventHandler | undefined;
+  private _customInputEventHandler: CustomInputEventHandler | undefined;
   private _customTouchEventHandler: CustomTouchEventHandler | undefined;
   private _customTouchEventListeners = this.register(new MutableDisposable<IDisposable>());
   private _customTouchGestureState: ICustomTouchGestureState | undefined;
@@ -202,6 +203,7 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
 
     this._register(toDisposable(() => {
       this._customKeyEventHandler = undefined;
+      this._customInputEventHandler = undefined;
       this._customTouchEventHandler = undefined;
       this._customTouchEventListeners.clear();
       this._customTouchGestureState = undefined;
@@ -278,6 +280,7 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
     super._setup();
 
     this._customKeyEventHandler = undefined;
+    this._customInputEventHandler = undefined;
     this._customTouchEventHandler = undefined;
   }
 
@@ -436,6 +439,7 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
     }));
     this._register(addDisposableListener(this.textarea!, 'compositionupdate', (e: CompositionEvent) => this._compositionHelper!.compositionupdate(e)));
     this._register(addDisposableListener(this.textarea!, 'compositionend', () => this._compositionHelper!.compositionend()));
+    this._register(addDisposableListener(this.textarea!, 'beforeinput', (ev: InputEvent) => this._beforeInputEvent(ev), true));
     this._register(addDisposableListener(this.textarea!, 'input', (ev: InputEvent) => this._inputEvent(ev), true));
     this._register(this.onRender(() => this._compositionHelper!.updateCompositionElements()));
   }
@@ -756,6 +760,19 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
   }
 
   /**
+   * Attaches a custom input event handler before xterm's input transaction.
+   * Returning false claims the event and restores xterm's guarded input state.
+   */
+  public attachCustomInputEventHandler(customInputEventHandler: CustomInputEventHandler): IDisposable {
+    this._customInputEventHandler = customInputEventHandler;
+    return toDisposable(() => {
+      if (this._customInputEventHandler === customInputEventHandler) {
+        this._customInputEventHandler = undefined;
+      }
+    });
+  }
+
+  /**
    * Attaches a custom touch event handler before xterm's viewport processing.
    * Returning false claims the event and force-cancels browser default handling.
    */
@@ -824,7 +841,8 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
         identifier: touch.identifier,
         startX: touch.clientX,
         startY: touch.clientY,
-        isScrollGesture: false
+        isScrollGesture: false,
+        isClaimed: false
       };
     }
 
@@ -843,7 +861,10 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
       ) > CUSTOM_TOUCH_SCROLL_THRESHOLD_PX;
     }
 
-    const isTerminalGesture = handler(event, state.isScrollGesture) === false;
+    if (handler(event, state.isScrollGesture) === false) {
+      state.isClaimed = true;
+    }
+    const isTerminalGesture = state.isClaimed;
     if (event.type === 'touchend' || event.type === 'touchcancel') {
       this._customTouchGestureState = undefined;
     }
@@ -1160,6 +1181,10 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
    * @param ev The input event to be handled.
    */
   protected _inputEvent(ev: InputEvent): boolean {
+    if (this._runCustomInputEventHandler(ev)) {
+      return true;
+    }
+
     if (this._compositionHelper!.handleInput(ev)) {
       this.cancel(ev);
       return true;
@@ -1183,6 +1208,19 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
     }
 
     return false;
+  }
+
+  protected _beforeInputEvent(ev: InputEvent): boolean {
+    return this._runCustomInputEventHandler(ev);
+  }
+
+  private _runCustomInputEventHandler(ev: InputEvent): boolean {
+    if (!this._customInputEventHandler || this._customInputEventHandler(ev) !== false) {
+      return false;
+    }
+    this._compositionHelper!.reset();
+    this.cancel(ev, true);
+    return true;
   }
 
   /**
@@ -1242,6 +1280,7 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
     this.options.rows = this.rows;
     this.options.cols = this.cols;
     const customKeyEventHandler = this._customKeyEventHandler;
+    const customInputEventHandler = this._customInputEventHandler;
     const customTouchEventHandler = this._customTouchEventHandler;
 
     this._setup();
@@ -1253,6 +1292,7 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
 
     // reattach
     this._customKeyEventHandler = customKeyEventHandler;
+    this._customInputEventHandler = customInputEventHandler;
     this._customTouchEventHandler = customTouchEventHandler;
     this._bindCustomTouchEventHandler();
 

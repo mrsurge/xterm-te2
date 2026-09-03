@@ -157,6 +157,9 @@ export class Terminal extends Disposable implements ITerminalApi {
   public attachCustomWheelEventHandler(customWheelEventHandler: (event: WheelEvent) => boolean): void {
     this._core.attachCustomWheelEventHandler(customWheelEventHandler);
   }
+  public attachCustomInputEventHandler(customInputEventHandler: (event: InputEvent) => boolean): IDisposable {
+    return this._core.attachCustomInputEventHandler(customInputEventHandler);
+  }
   public attachCustomTouchEventHandler(customTouchEventHandler: (event: TouchEvent, isScrollGesture: boolean) => boolean): IDisposable {
     return this._core.attachCustomTouchEventHandler(customTouchEventHandler);
   }
