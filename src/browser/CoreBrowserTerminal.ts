@@ -25,7 +25,7 @@ import { IDecoration, IDecorationOptions, IDisposable, ILinkProvider, IMarker, I
 import { copyHandler, handlePasteEvent, moveTextAreaUnderMouseCursor, paste, rightClickHandler } from './Clipboard';
 import * as Strings from './LocalizableStrings';
 import { OscLinkProvider } from './OscLinkProvider';
-import { CharacterJoinerHandler, CustomKeyEventHandler, CustomWheelEventHandler, IBrowser, IBufferRange, ICompositionHelper, ILinkifier2, ITerminal } from './Types';
+import { CharacterJoinerHandler, CustomKeyEventHandler, CustomTouchEventHandler, CustomWheelEventHandler, IBrowser, IBufferRange, ICompositionHelper, ILinkifier2, ITerminal } from './Types';
 import { Viewport } from './Viewport';
 import { BufferDecorationRenderer } from './decorations/BufferDecorationRenderer';
 import { OverviewRulerRenderer } from './decorations/OverviewRulerRenderer';
@@ -53,6 +53,7 @@ import { C0, C1ESCAPED } from '../common/data/EscapeSequences';
 import { toRgbString } from '../common/input/XParseColor';
 import { DecorationService } from '../common/services/DecorationService';
 import { IDecorationService } from '../common/services/Services';
+import { addDisposableDomListener } from './Lifecycle';
 import { WindowsOptionsReportType } from '../common/InputHandler';
 import { AccessibilityManager } from './AccessibilityManager';
 import { Linkifier } from './Linkifier';
@@ -78,6 +79,9 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
   public browser: IBrowser = Browser as any;
 
   private _customKeyEventHandler: CustomKeyEventHandler | undefined;
+  private _customTouchEventHandler: CustomTouchEventHandler | undefined;
+  private _customTouchEventListeners = this.register(new MutableDisposable<IDisposable>());
+  private _customTouchGestureState: ICustomTouchGestureState | undefined;
 
   // Browser services
   private readonly _decorationService: DecorationService;
@@ -198,6 +202,9 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
 
     this._register(toDisposable(() => {
       this._customKeyEventHandler = undefined;
+      this._customTouchEventHandler = undefined;
+      this._customTouchEventListeners.clear();
+      this._customTouchGestureState = undefined;
       this.element?.parentNode?.removeChild(this.element);
     }));
   }
@@ -271,6 +278,7 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
     super._setup();
 
     this._customKeyEventHandler = undefined;
+    this._customTouchEventHandler = undefined;
   }
 
   /**
@@ -664,6 +672,7 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
       document: this._document!,
       handleTouchScroll: amount => this._viewport?.handleTouchScroll(amount)
     }, disposable => this._register(disposable), () => this.focus());
+    this._bindCustomTouchEventHandler();
   }
 
   private _createRenderer(): IRenderer {
@@ -744,6 +753,117 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
 
   public attachCustomWheelEventHandler(customWheelEventHandler: CustomWheelEventHandler): void {
     this.mouseStateService.setCustomWheelEventHandler(customWheelEventHandler);
+  }
+
+  /**
+   * Attaches a custom touch event handler before xterm's viewport processing.
+   * Returning false claims the event and force-cancels browser default handling.
+   */
+  public attachCustomTouchEventHandler(customTouchEventHandler: CustomTouchEventHandler): IDisposable {
+    this._customTouchEventHandler = customTouchEventHandler;
+    this._bindCustomTouchEventHandler();
+    return toDisposable(() => {
+      if (this._customTouchEventHandler === customTouchEventHandler) {
+        this._customTouchEventHandler = undefined;
+        this._customTouchEventListeners.clear();
+        this._customTouchGestureState = undefined;
+      }
+    });
+  }
+
+  private _bindCustomTouchEventHandler(): void {
+    this._customTouchEventListeners.clear();
+    if (!this._customTouchEventHandler || !this._document || !this.element || !this.screenElement) {
+      return;
+    }
+    const captureElement = this._document.createElement('div');
+    captureElement.className = CUSTOM_TOUCH_CAPTURE_CLASS;
+    captureElement.setAttribute('aria-hidden', 'true');
+    captureElement.style.position = 'absolute';
+    captureElement.style.inset = '0';
+    captureElement.style.zIndex = '9';
+    captureElement.style.background = 'transparent';
+    captureElement.style.touchAction = 'none';
+    captureElement.style.userSelect = 'none';
+    captureElement.style.webkitUserSelect = 'none';
+    this.screenElement.appendChild(captureElement);
+    const listeners = [
+      addDisposableDomListener(this._document, 'touchstart', (event: TouchEvent) => {
+        this._runCustomTouchEventHandler(event);
+      }, { capture: true, passive: false }),
+      addDisposableDomListener(this._document, 'touchmove', (event: TouchEvent) => {
+        this._runCustomTouchEventHandler(event);
+      }, { capture: true, passive: false }),
+      addDisposableDomListener(this._document, 'touchend', (event: TouchEvent) => {
+        this._runCustomTouchEventHandler(event);
+      }, { capture: true, passive: false }),
+      addDisposableDomListener(this._document, 'touchcancel', (event: TouchEvent) => {
+        this._runCustomTouchEventHandler(event);
+      }, { capture: true, passive: false })
+    ];
+    this._customTouchEventListeners.value = toDisposable(() => {
+      for (const listener of listeners) {
+        listener.dispose();
+      }
+      captureElement.remove();
+    });
+  }
+
+  protected _runCustomTouchEventHandler(event: TouchEvent): boolean {
+    const handler = this._customTouchEventHandler;
+    if (!handler || !this.element) {
+      return true;
+    }
+
+    if (event.type === 'touchstart') {
+      if (!(event.target instanceof Node) || !this.element.contains(event.target) || event.touches.length !== 1) {
+        return true;
+      }
+      const touch = event.touches[0];
+      this._customTouchGestureState = {
+        identifier: touch.identifier,
+        startX: touch.clientX,
+        startY: touch.clientY,
+        isScrollGesture: false
+      };
+    }
+
+    const state = this._customTouchGestureState;
+    if (!state) {
+      return true;
+    }
+    const touch = this._findCustomTouch(event, state.identifier);
+    if (!touch) {
+      return true;
+    }
+    if (event.type === 'touchmove' && !state.isScrollGesture) {
+      state.isScrollGesture = Math.hypot(
+        touch.clientX - state.startX,
+        touch.clientY - state.startY
+      ) > CUSTOM_TOUCH_SCROLL_THRESHOLD_PX;
+    }
+
+    const isTerminalGesture = handler(event, state.isScrollGesture) === false;
+    if (event.type === 'touchend' || event.type === 'touchcancel') {
+      this._customTouchGestureState = undefined;
+    }
+    if (isTerminalGesture) {
+      this.cancel(event, true);
+      return false;
+    }
+    return true;
+  }
+
+  private _findCustomTouch(event: TouchEvent, identifier: number): Touch | undefined {
+    for (const list of [event.touches, event.changedTouches]) {
+      for (let index = 0; index < list.length; index++) {
+        const touch = list[index];
+        if (touch.identifier === identifier) {
+          return touch;
+        }
+      }
+    }
+    return undefined;
   }
 
   public registerLinkProvider(linkProvider: ILinkProvider): IDisposable {
@@ -1115,6 +1235,7 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
     this.options.rows = this.rows;
     this.options.cols = this.cols;
     const customKeyEventHandler = this._customKeyEventHandler;
+    const customTouchEventHandler = this._customTouchEventHandler;
 
     this._setup();
     super.reset();
@@ -1125,6 +1246,8 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
 
     // reattach
     this._customKeyEventHandler = customKeyEventHandler;
+    this._customTouchEventHandler = customTouchEventHandler;
+    this._bindCustomTouchEventHandler();
 
     // do a full screen refresh
     this.refresh(0, this.rows - 1, true);
