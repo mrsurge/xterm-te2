@@ -235,15 +235,6 @@ describe('Terminal', () => {
       return event;
     }
 
-    beforeEach(() => {
-      term.cancel = (event: Event, force?: boolean) => {
-        assert.isTrue(force);
-        event.preventDefault();
-        event.stopPropagation();
-        return false;
-      };
-    });
-
     it('force-cancels claimed beforeinput and input events', () => {
       let resetCalls = 0;
       (term as any)._compositionHelper.reset = () => resetCalls++;
@@ -338,12 +329,6 @@ describe('Terminal', () => {
 
     it('classifies scrolling once and force-cancels claimed events', () => {
       const gestures: { type: string, isScroll: boolean }[] = [];
-      term.cancel = (event: Event, force?: boolean) => {
-        assert.isTrue(force);
-        event.preventDefault();
-        event.stopPropagation();
-        return false;
-      };
       term.attachCustomTouchEventHandler((event, isScrollGesture) => {
         gestures.push({ type: event.type, isScroll: isScrollGesture });
         return false;
@@ -371,12 +356,6 @@ describe('Terminal', () => {
     });
 
     it('retains ownership for the full gesture after touchstart is claimed', () => {
-      term.cancel = (event: Event, force?: boolean) => {
-        assert.isTrue(force);
-        event.preventDefault();
-        event.stopPropagation();
-        return false;
-      };
       term.attachCustomTouchEventHandler(event => event.type !== 'touchstart');
 
       const events = [

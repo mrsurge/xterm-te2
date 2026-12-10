@@ -4,13 +4,13 @@
 
 - Upstream: `https://github.com/xtermjs/xterm.js.git`
 - TE2 origin: `https://github.com/mrsurge/xterm-te2.git`
-- Baseline tag: `5.3.0`
-- Baseline commit: `2e02c37e528c1abc200ce401f49d0d7eae330e63`
-- TE2 branch: `te2-mobile-touch-routing`
+- Baseline commit: `3cdbc77386af12e6812171cc3c525b569d076835`
+- Matching upstream packages: `@xterm/xterm@6.1.0-beta.285` and
+  `@xterm/addon-webgl@0.20.0-beta.284`
+- TE2 branch: `te2-xterm-6.1-rebase`
 
-The TE2 framework currently pins browser xterm, `xterm-headless`, and the
-serialize addon to the 5.3 release family. Keep this branch on that baseline
-until all three consumers are intentionally upgraded together.
+This branch upgrades the browser renderer pair only. It does not publish
+TE2 assets or change the headless worker or serialize addon.
 
 ## Android IME Patch
 
@@ -23,7 +23,7 @@ owned by the PTY.
 The integration points are intentionally narrow:
 
 - `src/browser/input/CompositionHelper.ts` selects the Android transaction.
-- `src/browser/Terminal.ts` owns focus, input, reset, and disposal lifecycle.
+- `src/browser/CoreBrowserTerminal.ts` owns focus, input, reset, and disposal lifecycle.
   While Android mode is active, printable text is accepted only through the
   cumulative textarea `input` projection; upstream `keypress` processing is
   bypassed. Keydown remains authoritative for non-text keys and modified
@@ -67,49 +67,27 @@ than xterm source.
 
 ## Install And Validate
 
-The 5.3 lock contains stale Node engine declarations. On current Node, install
-the exact Yarn lock without running unrelated native package scripts:
+Install from the npm lockfile without running unrelated native package scripts:
 
 ```bash
-npx --yes yarn@1.22.22 install --frozen-lockfile --ignore-scripts --ignore-engines
-./node_modules/.bin/tsc -b src/browser
-./node_modules/.bin/eslint -c .eslintrc.json --max-warnings 0 \
-  src/browser/input/AndroidInputTransaction.ts \
-  src/browser/input/AndroidInputTransaction.test.ts \
-  src/browser/input/CompositionHelper.ts \
-  src/browser/Terminal.ts \
-  src/browser/Terminal.test.ts \
-  src/browser/TestUtils.test.ts \
-  src/browser/Types.d.ts \
-  src/common/Platform.ts
-```
-
-Node 21 and newer expose a global `navigator`, which the 5.3 test harness
-mistakes for a browser. Delete it before loading the focused tests:
-
-```bash
-NODE_PATH="$PWD/out" node <<'JS'
-delete global.navigator;
-const Mocha = require('mocha');
-require('source-map-support/register');
-const mocha = new Mocha({ timeout: 10000 });
-mocha.addFile('out/browser/input/AndroidInputTransaction.test.js');
-mocha.addFile('out/browser/input/CompositionHelper.test.js');
-mocha.run(failures => process.exitCode = failures ? 1 : 0);
-JS
+npm ci --ignore-scripts
+npm run tsc
+node bin/esbuild.mjs --prod
+node bin/test_unit.js out-esbuild/browser/Terminal.test.js \
+  out-esbuild/browser/input/AndroidInputTransaction.test.js \
+  out-esbuild/browser/input/CompositionHelper.test.js \
+  out-esbuild/browser/services/SelectionService.test.js --exit
 ```
 
 ## Build And Publish
 
-The full upstream build includes addon dependency setup that TE2's browser
-bundle does not need. Build the already-validated browser project and package
-that output directly:
+After type checking, package the core and WebGL addon from the same source
+revision. The atlas font shorthand is trimmed in
+`addons/addon-webgl/src/TextureAtlas.ts` for Electromux canvas compatibility.
 
 ```bash
-./node_modules/.bin/tsc -b src/browser
 ./node_modules/.bin/webpack --config webpack.config.js
-cp lib/xterm.js ../../app/static/vendor/xterm/xterm.js
-cp css/xterm.css ../../app/static/vendor/xterm/xterm.css
+(cd addons/addon-webgl && ../../node_modules/.bin/webpack)
 ```
 
 `lib/xterm.js`, `lib/xterm.js.map`, and `out/` are generated. Do not edit or

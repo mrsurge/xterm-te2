@@ -127,6 +127,9 @@ type TerminalProxyCustomOverrides = 'buffer' | 'dimensions' | (
   'open' |
   'attachCustomKeyEventHandler' |
   'attachCustomWheelEventHandler' |
+  'attachCustomInputEventHandler' |
+  'attachCustomTouchEventHandler' |
+  'selectWordAt' |
   'registerLinkProvider' |
   'registerCharacterJoiner' |
   'deregisterCharacterJoiner' |

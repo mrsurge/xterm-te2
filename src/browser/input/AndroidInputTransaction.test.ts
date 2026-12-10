@@ -9,8 +9,8 @@ import {
   createAndroidInputProjection,
   deduceAndroidInputData,
   readAndroidInputProjection
-} from 'browser/input/AndroidInputTransaction';
-import { C0 } from 'common/data/EscapeSequences';
+} from './AndroidInputTransaction';
+import { C0 } from '../../common/data/EscapeSequences';
 
 function createTextarea(): HTMLTextAreaElement {
   return {

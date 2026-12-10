@@ -53,13 +53,23 @@ import { C0, C1ESCAPED } from '../common/data/EscapeSequences';
 import { toRgbString } from '../common/input/XParseColor';
 import { DecorationService } from '../common/services/DecorationService';
 import { IDecorationService } from '../common/services/Services';
-import { addDisposableDomListener } from './Lifecycle';
 import { WindowsOptionsReportType } from '../common/InputHandler';
 import { AccessibilityManager } from './AccessibilityManager';
 import { Linkifier } from './Linkifier';
 import { Emitter, EventUtils, type IEvent } from '../common/Event';
 import { addDisposableListener } from './Dom';
 import { MutableDisposable, toDisposable } from '../common/Lifecycle';
+
+const CUSTOM_TOUCH_SCROLL_THRESHOLD_PX = 8;
+const CUSTOM_TOUCH_CAPTURE_CLASS = 'xterm-touch-capture';
+
+interface ICustomTouchGestureState {
+  identifier: number;
+  startX: number;
+  startY: number;
+  isScrollGesture: boolean;
+  isClaimed: boolean;
+}
 
 export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
   public textarea: HTMLTextAreaElement | undefined;
@@ -81,7 +91,7 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
   private _customKeyEventHandler: CustomKeyEventHandler | undefined;
   private _customInputEventHandler: CustomInputEventHandler | undefined;
   private _customTouchEventHandler: CustomTouchEventHandler | undefined;
-  private _customTouchEventListeners = this.register(new MutableDisposable<IDisposable>());
+  private _customTouchEventListeners = this._register(new MutableDisposable<IDisposable>());
   private _customTouchGestureState: ICustomTouchGestureState | undefined;
 
   // Browser services
@@ -565,7 +575,7 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
     this._compositionView = this._document.createElement('div');
     this._compositionView.classList.add('composition-view');
     this._compositionHelper = this._instantiationService.createInstance(CompositionHelper, this.textarea, this._compositionView);
-    this.register(toDisposable(() => this._compositionHelper?.dispose()));
+    this._register(toDisposable(() => this._compositionHelper?.dispose()));
     this._helperContainer.appendChild(this._compositionView);
 
     this._mouseCoordsService = this._instantiationService.createInstance(MouseCoordsService);
@@ -805,16 +815,16 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
     captureElement.style.webkitUserSelect = 'none';
     this.screenElement.appendChild(captureElement);
     const listeners = [
-      addDisposableDomListener(this._document, 'touchstart', (event: TouchEvent) => {
+      addDisposableListener(this._document, 'touchstart', (event: TouchEvent) => {
         this._runCustomTouchEventHandler(event);
       }, { capture: true, passive: false }),
-      addDisposableDomListener(this._document, 'touchmove', (event: TouchEvent) => {
+      addDisposableListener(this._document, 'touchmove', (event: TouchEvent) => {
         this._runCustomTouchEventHandler(event);
       }, { capture: true, passive: false }),
-      addDisposableDomListener(this._document, 'touchend', (event: TouchEvent) => {
+      addDisposableListener(this._document, 'touchend', (event: TouchEvent) => {
         this._runCustomTouchEventHandler(event);
       }, { capture: true, passive: false }),
-      addDisposableDomListener(this._document, 'touchcancel', (event: TouchEvent) => {
+      addDisposableListener(this._document, 'touchcancel', (event: TouchEvent) => {
         this._runCustomTouchEventHandler(event);
       }, { capture: true, passive: false })
     ];
@@ -869,7 +879,8 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
       this._customTouchGestureState = undefined;
     }
     if (isTerminalGesture) {
-      this.cancel(event, true);
+      event.preventDefault();
+      event.stopPropagation();
       return false;
     }
     return true;
@@ -1186,7 +1197,6 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
     }
 
     if (this._compositionHelper!.handleInput(ev)) {
-      this.cancel(ev);
       return true;
     }
 
@@ -1219,7 +1229,8 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
       return false;
     }
     this._compositionHelper!.reset();
-    this.cancel(ev, true);
+    ev.preventDefault();
+    ev.stopPropagation();
     return true;
   }
 
