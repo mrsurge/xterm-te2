@@ -3,7 +3,7 @@
  * @license MIT
  */
 
-import test from '@playwright/test';
+import test, { expect } from '@playwright/test';
 import { ISharedRendererTestContext, injectSharedRendererTests, injectSharedRendererTestsStandalone } from '../../../test/playwright/SharedRendererTests';
 import { ITestContext, createTestContext, openTerminal } from '../../../test/playwright/TestUtils';
 import { platform } from 'os';
@@ -30,6 +30,21 @@ test.describe('WebGL Renderer Integration Tests', async () => {
   if (platform() === 'linux') {
     test.skip(({ browserName }) => browserName === 'firefox' || browserName === 'webkit');
   }
+
+  test('keeps the glyph atlas across grid-only resizes', async () => {
+    const retained = await ctx.page.evaluate(`(() => {
+      const { term, addon } = window;
+      const { cols, rows } = term;
+      const atlas = addon.textureAtlas;
+      try {
+        term.resize(cols + 5, rows + 2);
+        return !!atlas && addon.textureAtlas === atlas;
+      } finally {
+        term.resize(cols, rows);
+      }
+    })()`);
+    expect(retained).toBe(true);
+  });
 
   injectSharedRendererTests(ctxWrapper);
   injectSharedRendererTestsStandalone(ctxWrapper, async () => {
