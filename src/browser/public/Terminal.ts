@@ -3,6 +3,7 @@
  * @license MIT
  */
 
+import { CellData } from '../../common/buffer/CellData';
 import * as Strings from '../LocalizableStrings';
 import { CoreBrowserTerminal as TerminalCore } from '../CoreBrowserTerminal';
 import { IBufferRange, ITerminal } from '../Types';
@@ -231,6 +232,63 @@ export class Terminal extends Disposable implements ITerminalApi {
   public clear(): void {
     this._core.clear();
   }
+  /** Apply a broker-owned viewport without executing terminal escape sequences. */
+  public applyProjection(frame: import('@xterm/xterm').ITerminalProjection): void {
+    const core = this._core;
+    const { cols, rows, runs, modes } = frame;
+    if (frame.alt !== (core.buffer === core.buffers.alt)) {
+      if (frame.alt) core.buffers.activateAltBuffer();
+      else core.buffers.activateNormalBuffer();
+    }
+    const buffer = core.buffer;
+    const service = core.coreService;
+    const mouse = core.mouseStateService;
+    if (mouse.activeProtocol !== frame.mouse) mouse.activeProtocol = frame.mouse;
+    if (mouse.activeEncoding !== frame.encoding) mouse.activeEncoding = frame.encoding;
+    const dec = service.decPrivateModes;
+    dec.applicationCursorKeys = modes[0];
+    dec.applicationKeypad = modes[1];
+    dec.bracketedPasteMode = modes[2];
+    dec.sendFocus = modes[3];
+    service.isCursorInitialized = true;
+    service.isCursorHidden = frame.hidden;
+    let first = frame.full ? 0 : buffer.y;
+    let last = frame.full ? this.rows - 1 : buffer.y;
+    if (frame.full) {
+      const blank = buffer.getNullCell();
+      for (let y = 0; y < this.rows; y++) {
+        const line = buffer.lines.get(buffer.ybase + y);
+        if (line) {
+          line.fill(blank);
+          line.isWrapped = false;
+        }
+      }
+    }
+    for (const [y, x, fg, bg, ext, width, text] of runs) {
+      if (y >= this.rows || y >= rows || x >= cols) continue;
+      const line = buffer.lines.get(buffer.ybase + y);
+      if (!line) continue;
+      const cell = new CellData();
+      cell.extended.ext = ext;
+      let column = x;
+      for (const chars of typeof text === 'string' ? text : [text[0]]) {
+        if (column >= this.cols) break;
+        cell.setFromCharData([fg, chars === '\0' ? '' : chars, width, 0]);
+        cell.bg = bg;
+        line.setCell(column++, cell);
+      }
+      first = Math.min(first, y);
+      last = Math.max(last, y);
+    }
+    for (const [y, wrapped] of frame.wraps) {
+      const line = buffer.lines.get(buffer.ybase + y);
+      if (line) line.isWrapped = wrapped;
+    }
+    buffer.x = Math.min(frame.x, this.cols - 1);
+    buffer.y = Math.min(frame.y, this.rows - 1);
+    this.refresh(Math.min(first, buffer.y), Math.max(last, buffer.y));
+  }
+
   public write(data: string | Uint8Array, callback?: () => void): void {
     this._core.write(data, callback);
   }

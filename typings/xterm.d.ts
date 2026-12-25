@@ -922,7 +922,23 @@ declare module '@xterm/xterm' {
   /**
    * The class that represents an xterm.js terminal.
    */
+  export interface ITerminalProjection {
+    cols: number;
+    rows: number;
+    full: boolean;
+    alt: boolean;
+    hidden: boolean;
+    x: number;
+    y: number;
+    mouse: string;
+    encoding: string;
+    modes: boolean[];
+    wraps: [number, boolean][];
+    runs: [number, number, number, number, number, number, string | [string]][];
+  }
+
   export class Terminal implements IDisposable {
+    applyProjection(frame: ITerminalProjection): void;
     /**
      * The element containing the terminal.
      */

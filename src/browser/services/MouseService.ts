@@ -106,7 +106,16 @@ export class MouseService implements IMouseService {
   }
 
   private _sendEvent(ctx: IMouseBindContext, ev: MouseEvent | WheelEvent): boolean {
-    // Get mouse coordinates
+    const type = (ev as MouseEvent & { overrideType?: string }).overrideType || ev.type;
+    const requiresAlt = type !== 'wheel'
+      && this._optionsService.rawOptions.mouseEventsRequireAlt
+      && this._mouseStateService.areMouseEventsActive;
+    if (requiresAlt && !ev.altKey) {
+      return false;
+    }
+
+    // Geometry reads can resolve layout. Keep rejected mouse reports out of
+    // this path and preserve wheel accumulation only for a measurable grid.
     const pos = this._mouseCoordsService.getMouseReportCoords(ev as MouseEvent, ctx.target.screenElement);
     if (!pos) {
       return false;
@@ -114,7 +123,7 @@ export class MouseService implements IMouseService {
 
     let but: CoreMouseButton;
     let action: CoreMouseAction | undefined;
-    switch ((ev as MouseEvent & { overrideType?: string }).overrideType || ev.type) {
+    switch (type) {
       case 'mousemove':
         action = CoreMouseAction.MOVE;
         if (ev.buttons === undefined) {
@@ -169,19 +178,7 @@ export class MouseService implements IMouseService {
       return false;
     }
 
-    if (but !== CoreMouseButton.WHEEL
-      && this._optionsService.rawOptions.mouseEventsRequireAlt
-      && this._mouseStateService.areMouseEventsActive
-      && !ev.altKey) {
-      return false;
-    }
-
-    // Alt is only used locally to gate mouse passthrough; do not forward it to the
-    // application (e.g. tmux ignores alt-modified mouse reports).
-    const stripAltFromReport = but !== CoreMouseButton.WHEEL
-      && this._optionsService.rawOptions.mouseEventsRequireAlt
-      && this._mouseStateService.areMouseEventsActive;
-
+    // Alt is used locally to gate mouse passthrough.
     return this._triggerMouseEvent({
       col: pos.col,
       row: pos.row,
@@ -190,7 +187,7 @@ export class MouseService implements IMouseService {
       button: but,
       action,
       ctrl: ev.ctrlKey,
-      alt: stripAltFromReport ? false : ev.altKey,
+      alt: requiresAlt ? false : ev.altKey,
       shift: ev.shiftKey
     });
   }
