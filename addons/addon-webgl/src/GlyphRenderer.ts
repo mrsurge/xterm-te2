@@ -374,6 +374,11 @@ export class GlyphRenderer extends Disposable {
   }
 
   public setAtlas(atlas: ITextureAtlas): void {
+    // Resize can reacquire the same atlas. Page versions already track
+    // changes within it, so keep the uploaded textures in that case.
+    if (this._atlas === atlas) {
+      return;
+    }
     this._atlas = atlas;
     this.invalidateAtlasTextures();
   }
